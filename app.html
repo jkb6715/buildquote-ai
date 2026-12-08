@@ -444,6 +444,9 @@
       print.onclick = () => window.print();
       tools.append(copyLetter, copyAll, print);
       if (p.id) {
+        const edit = el('button', 'Edit', 'btn btn-small');
+        edit.onclick = () => renderEditor(p);
+        tools.prepend(edit);
         const del = el('button', 'Delete', 'btn btn-small btn-danger');
         del.onclick = () => deleteProposal(p.id, o.title, del);
         tools.append(del);
@@ -470,6 +473,7 @@
         r.append(move);
       }
       r.append(el('p', o.summary, 'lead-dark'));
+      if (p.edited_at) r.append(el('p', `Edited ${new Date(p.edited_at).toLocaleString()}`, 'muted-sm no-print'));
 
       r.append(el('h2', 'Scope of work'));
       const scope = el('ol', null, 'phases');
@@ -523,6 +527,189 @@
       r.append(el('h2', 'Proposal letter'));
       r.append(el('div', o.proposal_letter, 'letter'));
 
+      showView('result');
+    }
+
+    // ---- Editing a proposal: every part of it becomes a form field ----
+    function renderEditor(p) {
+      const o = p.output;
+      const r = $('result');
+      r.replaceChildren();
+      const ed = el('form', null, 'editor');
+      ed.noValidate = true;
+
+      const head = el('div', null, 'result-head');
+      head.append(el('h1', 'Edit proposal'));
+      const topTools = el('div', null, 'result-tools');
+      head.append(topTools);
+      ed.append(head);
+      ed.append(el('p', 'Change anything below, then click Save changes. Lists take one item per line.', 'muted-sm'));
+
+      const field = (label, input, hint) => {
+        const wrap = el('label', null, 'field');
+        wrap.append(el('span', label), input);
+        if (hint) wrap.append(el('small', hint));
+        return wrap;
+      };
+      const input = (value, max) => {
+        const i = document.createElement('input');
+        i.value = value ?? '';
+        if (max) i.maxLength = max;
+        return i;
+      };
+      const area = (value, rows, max) => {
+        const t = document.createElement('textarea');
+        t.value = value ?? '';
+        t.rows = rows;
+        if (max) t.maxLength = max;
+        return t;
+      };
+      const toLines = (arr) => (arr || []).join('\n');
+      const fromLines = (t) => t.value.split('\n').map((x) => x.trim()).filter(Boolean);
+      const section = (title) => {
+        const fs = el('fieldset', null, 'edit-section');
+        fs.append(el('legend', title));
+        ed.append(fs);
+        return fs;
+      };
+      const removeBtn = (onClick, label = 'Remove') => {
+        const b = el('button', label, 'link-btn danger-link');
+        b.type = 'button';
+        b.onclick = onClick;
+        return b;
+      };
+      const addBtn = (label, onClick) => {
+        const b = el('button', label, 'btn btn-small');
+        b.type = 'button';
+        b.onclick = onClick;
+        return b;
+      };
+
+      // Title and summary
+      const basics = section('Title and summary');
+      const titleIn = input(o.title, 200);
+      const summaryIn = area(o.summary, 4, 3000);
+      basics.append(field('Title', titleIn), field('Summary', summaryIn));
+
+      // Scope of work
+      const scope = section('Scope of work');
+      const phasesBox = el('div', null, 'edit-list');
+      const addPhase = (ph = { phase: '', tasks: [] }) => {
+        const row = el('div', null, 'edit-phase');
+        const name = input(ph.phase, 200);
+        name.placeholder = 'Phase name, e.g. Demolition';
+        const tasks = area(toLines(ph.tasks), Math.min(10, Math.max(3, ph.tasks.length + 1)));
+        tasks.placeholder = 'One task per line';
+        const top = el('div', null, 'edit-row-head');
+        top.append(el('strong', 'Phase'), removeBtn(() => row.remove(), 'Remove phase'));
+        row.append(top, field('Name', name), field('Tasks', tasks, 'One task per line'));
+        row._get = () => ({ phase: name.value, tasks: fromLines(tasks) });
+        phasesBox.append(row);
+      };
+      (o.scope_of_work || []).forEach(addPhase);
+      scope.append(phasesBox, addBtn('+ Add phase', () => addPhase()));
+
+      // Materials
+      const mats = section('Material checklist');
+      const matHead = el('div', null, 'edit-mat edit-mat-head');
+      matHead.append(el('span', 'Item'), el('span', 'Quantity'), el('span', 'Notes'), el('span', ''));
+      const matsBox = el('div', null, 'edit-list');
+      const addMat = (m = { item: '', quantity: '', notes: '' }) => {
+        const row = el('div', null, 'edit-mat');
+        const item = input(m.item, 300); item.placeholder = 'Item'; item.setAttribute('aria-label', 'Item');
+        const qty = input(m.quantity, 100); qty.placeholder = 'Quantity'; qty.setAttribute('aria-label', 'Quantity');
+        const notes = input(m.notes, 1000); notes.placeholder = 'Notes'; notes.setAttribute('aria-label', 'Notes');
+        const rm = removeBtn(() => row.remove(), '✕');
+        rm.setAttribute('aria-label', 'Remove material');
+        row.append(item, qty, notes, rm);
+        row._get = () => ({ item: item.value, quantity: qty.value, notes: notes.value });
+        matsBox.append(row);
+      };
+      (o.materials || []).forEach(addMat);
+      mats.append(matHead, matsBox, addBtn('+ Add material', () => addMat()));
+
+      // Labor
+      const l = o.labor_estimate || {};
+      const labor = section('Labor estimate');
+      const num = (v) => { const i = input(v); i.type = 'number'; i.min = '0'; i.step = 'any'; i.inputMode = 'decimal'; return i; };
+      const crew = num(l.crew_size); crew.step = '1'; crew.min = '1';
+      const low = num(l.hours_low);
+      const high = num(l.hours_high);
+      const nums = el('div', null, 'field-row three');
+      nums.append(field('Crew size', crew), field('Hours (low)', low), field('Hours (high)', high));
+      const laborNotes = area(l.notes, 3, 3000);
+      labor.append(nums, field('Labor notes', laborNotes));
+
+      // Lists
+      const lists = section('Assumptions, exclusions and questions');
+      const assumptions = area(toLines(o.assumptions), 5);
+      const exclusions = area(toLines(o.exclusions), 5);
+      const questions = area(toLines(o.questions_for_customer), 5);
+      lists.append(
+        field('Assumptions', assumptions, 'One per line'),
+        field('Exclusions', exclusions, 'One per line'),
+        field('Questions to confirm with the customer', questions, 'One per line'),
+      );
+
+      // Letter
+      const letterSec = section('Proposal letter');
+      const letter = area(o.proposal_letter, 16, 20000);
+      letterSec.append(field('Letter', letter));
+
+      const msg = el('p', null, 'form-msg');
+      msg.hidden = true;
+      msg.setAttribute('role', 'alert');
+      const actions = el('div', null, 'editor-actions');
+      const save = el('button', 'Save changes', 'btn btn-primary');
+      save.type = 'submit';
+      const cancel = el('button', 'Cancel', 'btn btn-outline');
+      cancel.type = 'button';
+      cancel.onclick = () => {
+        if (confirm('Discard your changes?')) renderProposal(p);
+      };
+      actions.append(save, cancel);
+      ed.append(msg, actions);
+      const topCancel = el('button', 'Cancel', 'btn btn-small');
+      topCancel.type = 'button';
+      topCancel.onclick = cancel.onclick;
+      topTools.append(topCancel);
+
+      ed.onsubmit = async (e) => {
+        e.preventDefault();
+        msg.hidden = true;
+        const output = {
+          title: titleIn.value,
+          summary: summaryIn.value,
+          scope_of_work: [...phasesBox.children].map((row) => row._get()),
+          materials: [...matsBox.children].map((row) => row._get()),
+          labor_estimate: { crew_size: crew.value, hours_low: low.value, hours_high: high.value, notes: laborNotes.value },
+          assumptions: fromLines(assumptions),
+          exclusions: fromLines(exclusions),
+          questions_for_customer: fromLines(questions),
+          proposal_letter: letter.value,
+        };
+        if (!output.title.trim()) {
+          msg.textContent = 'The title can’t be empty.';
+          msg.hidden = false;
+          titleIn.focus();
+          return;
+        }
+        save.disabled = true;
+        save.textContent = 'Saving…';
+        try {
+          const { proposal } = await api(`/api/proposals?id=${p.id}`, { method: 'PATCH', body: JSON.stringify({ output }) });
+          await loadSidebar().catch(() => {});
+          renderProposal(proposal);
+          showBanner('Changes saved.', 'success');
+        } catch (err) {
+          msg.textContent = err.message;
+          msg.hidden = false;
+          save.disabled = false;
+          save.textContent = 'Save changes';
+        }
+      };
+
+      r.append(ed);
       showView('result');
     }
 

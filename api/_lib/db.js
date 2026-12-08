@@ -38,6 +38,7 @@ export function ensureSchema() {
     )`;
     await sql`CREATE INDEX IF NOT EXISTS projects_user_idx ON projects (user_id)`;
     await sql`ALTER TABLE proposals ADD COLUMN IF NOT EXISTS project_id bigint`;
+    await sql`ALTER TABLE proposals ADD COLUMN IF NOT EXISTS edited_at timestamptz`;
     await sql`CREATE TABLE IF NOT EXISTS purchases (
       user_id text PRIMARY KEY,
       plan text NOT NULL DEFAULT 'pro',
