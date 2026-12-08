@@ -31,8 +31,13 @@
     <aside class="app-side">
       <button class="btn btn-primary btn-block" type="button" id="new-btn">+ New proposal</button>
       <div class="usage" id="usage"></div>
-      <h2 class="side-title">Your proposals</h2>
-      <ul class="history" id="history"><li class="muted-sm">None yet.</li></ul>
+      <div class="side-head">
+        <h2 class="side-title">Projects</h2>
+        <button class="link-btn" type="button" id="new-project-btn">+ New project</button>
+      </div>
+      <ul class="projects" id="projects"><li class="muted-sm">Loading…</li></ul>
+      <h2 class="side-title" id="history-title">Other proposals</h2>
+      <ul class="history" id="history"><li class="muted-sm">Loading…</li></ul>
     </aside>
 
     <section class="app-main">
@@ -43,6 +48,12 @@
         <label class="field">
           <span>Job type</span>
           <input name="job_type" maxlength="120" placeholder="e.g. Basement drywall and finish">
+        </label>
+
+        <label class="field">
+          <span>Project <em>(optional)</em></span>
+          <select name="project_id" id="project-select"></select>
+          <small>For a multi-stage job, put each stage in the same project. The AI reads the earlier stages so it doesn't repeat their work.</small>
         </label>
 
         <label class="field">
@@ -78,6 +89,8 @@
       </div>
 
       <article class="panel result" id="result" hidden></article>
+
+      <article class="panel project-view" id="project-view" hidden></article>
     </section>
   </main>
 
@@ -87,6 +100,9 @@
     const $ = (id) => document.getElementById(id);
     const form = $('gen-form');
     let account = null;
+    let projects = [];
+    let proposals = [];
+    let active = null; // { type: 'proposal' | 'project', id }
 
     if (!(await currentUser())) location.replace('login.html');
 
@@ -133,30 +149,228 @@
       renderAccount();
     }
 
-    async function loadHistory(activeId) {
-      const { proposals } = await api('/api/proposals');
-      const list = $('history');
-      list.replaceChildren();
-      if (!proposals.length) {
+    // ---- Views: only one of the form, loading spinner, proposal or project is shown ----
+    function showView(name) {
+      form.hidden = name !== 'form';
+      $('loading').hidden = name !== 'loading';
+      $('result').hidden = name !== 'result';
+      $('project-view').hidden = name !== 'project';
+      if (name !== 'loading') window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    const hoursText = (low, high) => (low === high ? `${low} hours` : `${low}–${high} hours`);
+    const stagesOf = (projectId) =>
+      proposals.filter((p) => p.project_id === projectId)
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+    function historyButton(p, label) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isActive = active?.type === 'proposal' && active.id === p.id;
+      btn.className = 'history-item' + (isActive ? ' active' : '');
+      const title = document.createElement('strong');
+      title.textContent = label ? `${label}: ${p.title}` : p.title;
+      const date = document.createElement('span');
+      date.textContent = new Date(p.created_at).toLocaleDateString();
+      btn.append(title, date);
+      btn.onclick = () => openProposal(p.id);
+      return btn;
+    }
+
+    function emptyItem(text) {
+      const li = document.createElement('li');
+      li.className = 'muted-sm';
+      li.textContent = text;
+      return li;
+    }
+
+    // Sidebar: projects (each with its stages), then proposals that aren't in a project.
+    function renderSidebar() {
+      const projList = $('projects');
+      projList.replaceChildren();
+      if (!projects.length) projList.append(emptyItem('No projects yet. Use one to group the stages of a bigger job.'));
+      for (const project of projects) {
         const li = document.createElement('li');
-        li.className = 'muted-sm';
-        li.textContent = 'None yet.';
-        list.append(li);
-      }
-      for (const p of proposals) {
-        const li = document.createElement('li');
+        li.className = 'project-group';
+        const stages = stagesOf(project.id);
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'history-item' + (p.id === activeId ? ' active' : '');
-        const title = document.createElement('strong');
-        title.textContent = p.title;
-        const date = document.createElement('span');
-        date.textContent = new Date(p.created_at).toLocaleDateString();
-        btn.append(title, date);
-        btn.onclick = () => openProposal(p.id);
+        const isActive = active?.type === 'project' && active.id === project.id;
+        btn.className = 'project-item' + (isActive ? ' active' : '');
+        const name = document.createElement('strong');
+        name.textContent = project.name;
+        const meta = document.createElement('span');
+        meta.textContent = `${stages.length} stage${stages.length === 1 ? '' : 's'}`;
+        btn.append(name, meta);
+        btn.onclick = () => openProject(project.id);
         li.append(btn);
+        if (stages.length) {
+          const ul = document.createElement('ul');
+          ul.className = 'history stage-list';
+          stages.forEach((p, i) => {
+            const item = document.createElement('li');
+            item.append(historyButton(p, `Stage ${i + 1}`));
+            ul.append(item);
+          });
+          li.append(ul);
+        }
+        projList.append(li);
+      }
+
+      const loose = proposals.filter((p) => !p.project_id || !projects.some((pr) => pr.id === p.project_id));
+      $('history-title').textContent = projects.length ? 'Other proposals' : 'Your proposals';
+      const list = $('history');
+      list.replaceChildren();
+      if (!loose.length) list.append(emptyItem(proposals.length ? 'All proposals are in projects.' : 'None yet.'));
+      for (const p of loose) {
+        const li = document.createElement('li');
+        li.append(historyButton(p));
         list.append(li);
       }
+      renderProjectSelect();
+    }
+
+    // The "Project" dropdown on the form.
+    function renderProjectSelect(selectedId = $('project-select').value) {
+      const select = $('project-select');
+      select.replaceChildren(new Option('No project (single proposal)', ''));
+      for (const project of projects) select.append(new Option(project.name, project.id));
+      select.append(new Option('+ New project…', 'new'));
+      select.value = projects.some((p) => String(p.id) === String(selectedId)) ? String(selectedId) : '';
+    }
+
+    async function loadSidebar() {
+      const [p1, p2] = await Promise.all([api('/api/projects'), api('/api/proposals')]);
+      projects = p1.projects;
+      proposals = p2.proposals;
+      renderSidebar();
+    }
+
+    async function createProject() {
+      const name = prompt('Project name (for example "Miller kitchen remodel"):');
+      if (!name || !name.trim()) return null;
+      try {
+        const { project } = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name }) });
+        projects.unshift(project);
+        renderSidebar();
+        return project;
+      } catch (err) {
+        showBanner(err.message, 'error');
+        return null;
+      }
+    }
+
+    $('project-select').onchange = async (e) => {
+      if (e.target.value !== 'new') return;
+      const project = await createProject();
+      renderProjectSelect(project ? project.id : '');
+    };
+
+    $('new-project-btn').onclick = async () => {
+      const project = await createProject();
+      if (project) openProject(project.id);
+    };
+
+    // ---- Project page: its stages in order and the combined labor estimate ----
+    function openProject(id) {
+      const project = projects.find((p) => p.id === id);
+      if (!project) return;
+      active = { type: 'project', id };
+      renderSidebar();
+      const stages = stagesOf(id);
+      const v = $('project-view');
+      v.replaceChildren();
+
+      const head = el('div', null, 'result-head');
+      const titleWrap = el('div');
+      titleWrap.append(el('p', 'Project', 'eyebrow-sm'), el('h1', project.name));
+      const tools = el('div', null, 'result-tools');
+      const rename = el('button', 'Rename', 'btn btn-small');
+      rename.onclick = () => renameProject(project);
+      const del = el('button', 'Delete project', 'btn btn-small btn-danger');
+      del.onclick = () => deleteProject(project, stages.length, del);
+      tools.append(rename, del);
+      head.append(titleWrap, tools);
+      v.append(head);
+
+      const stats = el('div', null, 'project-stats');
+      const low = stages.reduce((sum, p) => sum + (Number(p.labor?.hours_low) || 0), 0);
+      const high = stages.reduce((sum, p) => sum + (Number(p.labor?.hours_high) || 0), 0);
+      const stat = (value, label) => {
+        const d = el('div', null, 'stat');
+        d.append(el('strong', value), el('span', label));
+        return d;
+      };
+      stats.append(
+        stat(String(stages.length), stages.length === 1 ? 'stage' : 'stages'),
+        stat(stages.length ? hoursText(low, high) : '—', 'total labor estimate'),
+      );
+      v.append(stats);
+
+      v.append(el('h2', 'Stages'));
+      if (!stages.length) {
+        v.append(el('p', 'No stages yet. Add the first stage of the job, such as demolition or rough-in.', 'muted-sm'));
+      } else {
+        const ol = el('ol', null, 'stage-cards');
+        for (const p of stages) {
+          const li = el('li');
+          const btn = el('button', null, 'stage-card');
+          btn.type = 'button';
+          btn.append(el('strong', p.title));
+          const meta = [new Date(p.created_at).toLocaleDateString()];
+          if (p.labor) meta.push(`${hoursText(p.labor.hours_low, p.labor.hours_high)}, crew of ${p.labor.crew_size}`);
+          btn.append(el('span', meta.join(' · ')));
+          btn.onclick = () => openProposal(p.id);
+          li.append(btn);
+          ol.append(li);
+        }
+        v.append(ol);
+      }
+
+      const add = el('button', stages.length ? '+ Add the next stage' : '+ Add the first stage', 'btn btn-primary');
+      add.type = 'button';
+      add.onclick = () => newProposal(id);
+      v.append(add);
+      showView('project');
+    }
+
+    async function renameProject(project) {
+      const name = prompt('New project name:', project.name);
+      if (!name || !name.trim() || name.trim() === project.name) return;
+      try {
+        const res = await api(`/api/projects?id=${project.id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+        project.name = res.project.name;
+        openProject(project.id);
+      } catch (err) {
+        showBanner(err.message, 'error');
+      }
+    }
+
+    async function deleteProject(project, stageCount, button) {
+      const note = stageCount
+        ? `Its ${stageCount} proposal${stageCount === 1 ? '' : 's'} will NOT be deleted. They'll move to "Other proposals".`
+        : 'It has no proposals in it.';
+      if (!confirm(`Delete the project "${project.name}"?\n\n${note}`)) return;
+      button.disabled = true;
+      try {
+        await api(`/api/projects?id=${project.id}`, { method: 'DELETE' });
+        active = null;
+        await loadSidebar();
+        newProposal();
+        showBanner(`Deleted the project "${project.name}".`, 'info');
+      } catch (err) {
+        button.disabled = false;
+        showBanner(err.message, 'error');
+      }
+    }
+
+    function newProposal(projectId = '') {
+      active = null;
+      $('gen-msg').hidden = true;
+      renderSidebar();
+      renderProjectSelect(projectId);
+      showView('form');
+      if (projectId) form.elements.notes.focus({ preventScroll: true });
     }
 
     // ---- Rendering a proposal (built with textContent so nothing is treated as HTML) ----
@@ -213,7 +427,27 @@
         tools.append(del);
       }
       head.append(tools);
-      r.append(head, el('p', o.summary, 'lead-dark'));
+      r.append(head);
+
+      if (p.id) {
+        const move = el('label', null, 'move-project no-print');
+        move.append(el('span', 'Project:'));
+        const select = document.createElement('select');
+        select.append(new Option('No project', ''));
+        for (const project of projects) select.append(new Option(project.name, project.id));
+        select.value = p.project_id ? String(p.project_id) : '';
+        select.onchange = () => moveProposal(p, select);
+        move.append(select);
+        const project = projects.find((pr) => pr.id === p.project_id);
+        if (project) {
+          const back = el('button', `Open project →`, 'link-btn');
+          back.type = 'button';
+          back.onclick = () => openProject(project.id);
+          move.append(back);
+        }
+        r.append(move);
+      }
+      r.append(el('p', o.summary, 'lead-dark'));
 
       r.append(el('h2', 'Scope of work'));
       const scope = el('ol', null, 'phases');
@@ -267,10 +501,22 @@
       r.append(el('h2', 'Proposal letter'));
       r.append(el('div', o.proposal_letter, 'letter'));
 
-      r.hidden = false;
-      form.hidden = true;
-      $('loading').hidden = true;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showView('result');
+    }
+
+    async function moveProposal(p, select) {
+      select.disabled = true;
+      try {
+        const projectId = select.value ? Number(select.value) : null;
+        await api(`/api/proposals?id=${p.id}`, { method: 'PATCH', body: JSON.stringify({ project_id: projectId }) });
+        p.project_id = projectId;
+        await loadSidebar();
+        renderProposal(p);
+      } catch (err) {
+        showBanner(err.message, 'error');
+      } finally {
+        select.disabled = false;
+      }
     }
 
     async function deleteProposal(id, title, button) {
@@ -279,10 +525,9 @@
       button.disabled = true;
       try {
         await api(`/api/proposals?id=${id}`, { method: 'DELETE' });
-        $('result').hidden = true;
-        form.hidden = false;
+        await Promise.all([loadSidebar(), loadAccount()]);
+        newProposal();
         showBanner(`Deleted "${title}".`, 'info');
-        await Promise.all([loadHistory(), loadAccount()]);
       } catch (err) {
         button.disabled = false;
         showBanner(err.message, 'error');
@@ -292,19 +537,15 @@
     async function openProposal(id) {
       try {
         const { proposal } = await api(`/api/proposals?id=${id}`);
+        active = { type: 'proposal', id };
+        renderSidebar();
         renderProposal(proposal);
-        loadHistory(id);
       } catch (err) {
         showBanner(err.message, 'error');
       }
     }
 
-    $('new-btn').onclick = () => {
-      $('result').hidden = true;
-      form.hidden = false;
-      $('gen-msg').hidden = true;
-      loadHistory();
-    };
+    $('new-btn').onclick = () => newProposal();
 
     $('example-btn').onclick = () => {
       form.elements.job_type.value = 'Deck rebuild';
@@ -318,23 +559,23 @@
       const msg = $('gen-msg');
       msg.hidden = true;
       const data = Object.fromEntries(new FormData(form));
+      if (data.project_id === 'new') data.project_id = '';
       if ((data.notes || '').trim().length < 15) {
         msg.textContent = 'Describe the job in a little more detail.';
         msg.hidden = false;
         return;
       }
       $('gen-btn').disabled = true;
-      form.hidden = true;
-      $('loading').hidden = false;
+      showView('loading');
       try {
         const { proposal } = await api('/api/generate', { method: 'POST', body: JSON.stringify(data) });
-        renderProposal(proposal);
         form.reset();
+        if (proposal.id) active = { type: 'proposal', id: proposal.id };
+        await loadSidebar().catch(() => {});
+        renderProposal(proposal);
         loadAccount();
-        loadHistory(proposal.id);
       } catch (err) {
-        $('loading').hidden = true;
-        form.hidden = false;
+        showView('form');
         msg.replaceChildren(document.createTextNode(err.message + ' '));
         if (err.body?.upgrade) {
           const btn = el('button', 'Upgrade to Pro', 'link-btn');
@@ -361,7 +602,7 @@
       }
       if (params.get('checkout')) history.replaceState(null, '', 'app.html');
       if (params.get('upgrade') === '1' && account.plan !== 'pro') upgrade();
-      await loadHistory();
+      await loadSidebar();
     } catch (err) {
       showBanner(err.message, 'error');
     }

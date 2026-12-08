@@ -2,7 +2,7 @@
 // material checklist, labor estimate and customer-ready proposal, then saves it.
 // ANTHROPIC_API_KEY is read from Vercel's environment variables, never from code.
 import Anthropic from '@anthropic-ai/sdk';
-import { ensureSchema, getAccount, sql } from './_lib/db.js';
+import { ensureSchema, getAccount, getOwnProject, sql } from './_lib/db.js';
 import { requireUser, send } from './_lib/http.js';
 
 const MODEL = 'claude-opus-5-5';
@@ -19,6 +19,7 @@ Guidelines:
 - List assumptions you made and things that are excluded, so the contractor is protected from scope creep. Common exclusions: permits unless stated, hidden damage found during demolition, electrical or plumbing beyond what's described, painting unless stated.
 - List the questions the contractor should confirm with the customer before finalizing the price.
 - Never invent prices, brand names or details the contractor didn't give. Leave pricing for the contractor to fill in: in the proposal letter, write "[Your price]" where the total goes.
+- If the job is one stage of a larger multi-stage project, the earlier stages will be listed. Cover only this stage's work: don't repeat scope, materials or labor already covered by an earlier stage, and mention in the summary and letter how this stage fits into the overall project.
 - The proposal letter should be warm, confident and concise, addressed to the customer by name if one is given, signed with the business name if one is given (otherwise "[Your business name]"), and should summarize the work, timeline expectations and next steps.`;
 
 const PROPOSAL_SCHEMA = {
@@ -87,8 +88,18 @@ function cleanInput(body) {
   return input;
 }
 
-function buildPrompt(input) {
+function buildPrompt(input, project, earlierStages) {
+  const projectLines = project
+    ? [
+        `This is a stage of the multi-stage project "${project.name}".`,
+        earlierStages.length
+          ? `Earlier stages already proposed:\n${earlierStages.map((s, i) => `${i + 1}. ${s.title}: ${s.summary}`).join('\n')}`
+          : 'This is the first stage of the project.',
+        '',
+      ]
+    : [];
   return [
+    ...projectLines,
     `Job type: ${input.job_type || 'Not specified'}`,
     `Customer name: ${input.customer_name || 'Not given'}`,
     `Contractor business name: ${input.business_name || 'Not given'}`,
@@ -134,6 +145,26 @@ export default async function handler(req, res) {
     });
   }
 
+  // Optional: the project this proposal is a stage of.
+  let project = null;
+  let earlierStages = [];
+  if (req.body?.project_id) {
+    try {
+      await ensureSchema();
+      project = await getOwnProject(userId, Number(req.body.project_id));
+      if (project) {
+        earlierStages = await sql`
+          SELECT title, output->>'summary' AS summary FROM proposals
+          WHERE project_id = ${project.id} AND user_id = ${userId} AND deleted_at IS NULL
+          ORDER BY created_at LIMIT 20`;
+      }
+    } catch (err) {
+      console.error('generate: project lookup failed:', err);
+      return send(res, 500, { error: 'Database error. Please try again.' });
+    }
+    if (!project) return send(res, 404, { error: 'That project no longer exists. Pick another one.' });
+  }
+
   client ??= new Anthropic();
   let response;
   try {
@@ -148,7 +179,7 @@ export default async function handler(req, res) {
         format: { type: 'json_schema', schema: PROPOSAL_SCHEMA },
       },
       system: SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: buildPrompt(input) }],
+      messages: [{ role: 'user', content: buildPrompt(input, project, earlierStages) }],
     });
   } catch (err) {
     console.error('generate: Claude request failed:', err);
@@ -183,13 +214,13 @@ export default async function handler(req, res) {
   try {
     await ensureSchema();
     const [saved] = await sql`
-      INSERT INTO proposals (user_id, title, input, output)
-      VALUES (${userId}, ${output.title || input.job_type || 'Proposal'}, ${JSON.stringify(input)}::jsonb, ${JSON.stringify(output)}::jsonb)
-      RETURNING id, title, created_at`;
+      INSERT INTO proposals (user_id, title, input, output, project_id)
+      VALUES (${userId}, ${output.title || input.job_type || 'Proposal'}, ${JSON.stringify(input)}::jsonb, ${JSON.stringify(output)}::jsonb, ${project?.id ?? null})
+      RETURNING id, title, project_id, created_at`;
     return send(res, 200, { proposal: { ...saved, input, output } });
   } catch (err) {
     console.error('generate: saving failed:', err);
     // Still give the user their proposal even if saving failed.
-    return send(res, 200, { proposal: { id: null, title: output.title, input, output }, warning: 'Proposal was not saved.' });
+    return send(res, 200, { proposal: { id: null, title: output.title, input, output, project_id: null }, warning: 'Proposal was not saved.' });
   }
 }

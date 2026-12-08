@@ -28,6 +28,16 @@ export function ensureSchema() {
     await sql`ALTER TABLE proposals ADD COLUMN IF NOT EXISTS deleted_at timestamptz`;
     await sql`CREATE INDEX IF NOT EXISTS proposals_user_created_idx
       ON proposals (user_id, created_at DESC)`;
+    // Projects group several proposals (stages) for one multi-stage job.
+    await sql`CREATE TABLE IF NOT EXISTS projects (
+      id bigserial PRIMARY KEY,
+      user_id text NOT NULL,
+      name text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      deleted_at timestamptz
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS projects_user_idx ON projects (user_id)`;
+    await sql`ALTER TABLE proposals ADD COLUMN IF NOT EXISTS project_id bigint`;
     await sql`CREATE TABLE IF NOT EXISTS purchases (
       user_id text PRIMARY KEY,
       plan text NOT NULL DEFAULT 'pro',
@@ -68,4 +78,15 @@ export async function grantPro(userId, sessionId, amountCents) {
     INSERT INTO purchases (user_id, plan, stripe_session_id, amount_cents)
     VALUES (${userId}, 'pro', ${sessionId}, ${amountCents})
     ON CONFLICT (user_id) DO NOTHING`;
+}
+
+export const PROJECT_NAME_MAX = 80;
+
+// Returns the project if it exists and belongs to the user, otherwise null.
+export async function getOwnProject(userId, projectId) {
+  if (!projectId) return null;
+  const [project] = await sql`
+    SELECT id, name FROM projects
+    WHERE id = ${projectId} AND user_id = ${userId} AND deleted_at IS NULL`;
+  return project ?? null;
 }
