@@ -19,7 +19,7 @@ Guidelines:
 - List assumptions you made and things that are excluded, so the contractor is protected from scope creep. Common exclusions: permits unless stated, hidden damage found during demolition, electrical or plumbing beyond what's described, painting unless stated.
 - List the questions the contractor should confirm with the customer before finalizing the price.
 - Never invent prices, brand names or details the contractor didn't give. Leave pricing for the contractor to fill in: in the proposal letter, write "[Your price]" where the total goes.
-- If the job is one stage of a larger multi-stage project, the earlier stages will be listed. Cover only this stage's work: don't repeat scope, materials or labor already covered by an earlier stage, and mention in the summary and letter how this stage fits into the overall project.
+- If the job is one stage of a larger multi-stage project, the earlier stages will be listed. Cover only this stage's work: don't repeat scope, materials or labor already covered by an earlier stage, and mention in the summary and letter how this stage fits into the overall project. The title should describe only this stage's work: don't put the project name or a stage number in it, because the app adds those.
 - The proposal letter should be warm, confident and concise, addressed to the customer by name if one is given, signed with the business name if one is given (otherwise "[Your business name]"), and should summarize the work, timeline expectations and next steps.`;
 
 const PROPOSAL_SCHEMA = {
@@ -30,7 +30,7 @@ const PROPOSAL_SCHEMA = {
     'assumptions', 'exclusions', 'questions_for_customer', 'proposal_letter',
   ],
   properties: {
-    title: { type: 'string', description: 'Short job title, e.g. "Kitchen cabinet install"' },
+    title: { type: 'string', description: 'Short job title, e.g. "Kitchen cabinet install". No project name or stage number.' },
     summary: { type: 'string', description: 'Two or three sentence overview of the job for the customer' },
     scope_of_work: {
       type: 'array',

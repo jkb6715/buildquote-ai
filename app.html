@@ -158,6 +158,17 @@
       if (name !== 'loading') window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
+    // Titles of stages are shown without a project name or stage number the AI may
+    // have added (the app numbers stages itself), e.g. "Demo: Miller Remodel, Stage 1".
+    function stageTitle(title, projectName = '') {
+      const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let t = String(title);
+      t = t.replace(/\s*\((?:stage|phase)\s*\d+\)\s*$/i, '');
+      if (projectName) t = t.replace(new RegExp(`\\s*[:,–—-]\\s*${esc(projectName)}(?:\\s*[:,–—-]?\\s*(?:stage|phase)\\s*\\d+)?\\s*$`, 'i'), '');
+      t = t.replace(/\s*[:,–—-]\s*(?:stage|phase)\s*\d+\s*$/i, '');
+      return t.trim() || String(title);
+    }
+
     const hoursText = (low, high) => (low === high ? `${low} hours` : `${low}–${high} hours`);
     const stagesOf = (projectId) =>
       proposals.filter((p) => p.project_id === projectId)
@@ -169,7 +180,9 @@
       const isActive = active?.type === 'proposal' && active.id === p.id;
       btn.className = 'history-item' + (isActive ? ' active' : '');
       const title = document.createElement('strong');
-      title.textContent = label ? `${label}: ${p.title}` : p.title;
+      const project = projects.find((pr) => pr.id === p.project_id);
+      const shown = project ? stageTitle(p.title, project.name) : p.title;
+      title.textContent = label ? `${label}: ${shown}` : shown;
       const date = document.createElement('span');
       date.textContent = new Date(p.created_at).toLocaleDateString();
       btn.append(title, date);
@@ -316,7 +329,7 @@
           const li = el('li');
           const btn = el('button', null, 'stage-card');
           btn.type = 'button';
-          btn.append(el('strong', p.title));
+          btn.append(el('strong', stageTitle(p.title, project.name)));
           const meta = [new Date(p.created_at).toLocaleDateString()];
           if (p.labor) meta.push(`${hoursText(p.labor.hours_low, p.labor.hours_high)}, crew of ${p.labor.crew_size}`);
           btn.append(el('span', meta.join(' · ')));
@@ -404,7 +417,16 @@
       r.replaceChildren();
 
       const head = el('div', null, 'result-head');
-      head.append(el('h1', o.title));
+      const inProject = projects.find((pr) => pr.id === p.project_id);
+      const titleWrap = el('div');
+      if (inProject) {
+        const stages = stagesOf(inProject.id);
+        const n = stages.findIndex((s) => s.id === p.id) + 1;
+        const where = n ? ` · Stage ${n} of ${stages.length}` : '';
+        titleWrap.append(el('p', inProject.name + where, 'eyebrow-sm'));
+      }
+      titleWrap.append(el('h1', inProject ? stageTitle(o.title, inProject.name) : o.title));
+      head.append(titleWrap);
       const tools = el('div', null, 'result-tools no-print');
       const copyLetter = el('button', 'Copy proposal letter', 'btn btn-small');
       copyLetter.onclick = async () => {
