@@ -21,7 +21,12 @@ export async function currentUser() {
 // Calls one of our /api functions as the signed-in user. Throws an Error with the
 // server's message on failure; err.status and err.body hold the details.
 export async function api(path, options = {}) {
-  const token = await auth.getJWTToken();
+  // Neon Auth's library puts a signed token for the current user in session.token.
+  let token = null;
+  try {
+    const { data } = await auth.getSession();
+    token = data?.session?.token ?? null;
+  } catch { /* treated as signed out below */ }
   const res = await fetch(path, {
     ...options,
     headers: {
