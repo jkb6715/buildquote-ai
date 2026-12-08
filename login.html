@@ -108,7 +108,11 @@
           location.href = 'app.html';
         }
       } catch (err) {
-        showError('Could not reach the sign-in service. Check your connection and try again.');
+        const onMainSite = location.hostname === 'buildquote-ai-pi.vercel.app';
+        showError(onMainSite
+          ? `Could not reach the sign-in service (${err.message || 'network error'}). Check your connection and try again.`
+          : 'Sign-in only works on the main site address. Taking you there…');
+        if (!onMainSite) setTimeout(() => { location.href = 'https://buildquote-ai-pi.vercel.app/login.html' + location.hash; }, 1500);
       } finally {
         btn.disabled = false;
       }
