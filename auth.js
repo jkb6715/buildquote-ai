@@ -18,13 +18,42 @@ export async function currentUser() {
   }
 }
 
-// Swap the nav link between "Sign in" and "My account".
+// Calls one of our /api functions as the signed-in user. Throws an Error with the
+// server's message on failure; err.status and err.body hold the details.
+export async function api(path, options = {}) {
+  const token = await auth.getJWTToken();
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  });
+  let body = {};
+  try { body = await res.json(); } catch { /* non-JSON error page */ }
+  if (!res.ok) {
+    const err = new Error(body.error || `Request failed (HTTP ${res.status})`);
+    err.status = res.status;
+    err.body = body;
+    throw err;
+  }
+  return body;
+}
+
+// Sends the user to Stripe Checkout to buy Pro.
+export async function startCheckout() {
+  const { url } = await api('/api/checkout', { method: 'POST', body: '{}' });
+  location.href = url;
+}
+
+// Swap the nav link between "Sign in" and "Open app".
 export async function updateNav() {
   const link = document.querySelector('[data-auth-link]');
   if (!link) return;
   const user = await currentUser();
   if (user) {
-    link.textContent = 'My account';
-    link.href = 'account.html';
+    link.textContent = 'Open app';
+    link.href = 'app.html';
   }
 }

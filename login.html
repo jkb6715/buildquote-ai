@@ -64,7 +64,7 @@
     const pwInput = form.elements.password;
     let mode = 'signin';
 
-    if (await currentUser()) location.replace('account.html');
+    if (await currentUser()) location.replace('app.html');
 
     function setMode(next) {
       mode = next;
@@ -105,7 +105,7 @@
         if (result.error) {
           showError(result.error.message || 'Something went wrong. Please try again.');
         } else {
-          location.href = 'account.html';
+          location.href = 'app.html';
         }
       } catch (err) {
         showError('Could not reach the sign-in service. Check your connection and try again.');

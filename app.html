@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New proposal | BuildQuote AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="app-page">
+
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="index.html" aria-label="BuildQuote AI home">
+        <span class="brand-mark" aria-hidden="true"></span>BuildQuote AI
+      </a>
+      <nav aria-label="Account">
+        <ul>
+          <li><span class="plan-pill" id="plan-pill" hidden></span></li>
+          <li><a href="account.html">My account</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <div class="banner" id="banner" role="status" hidden></div>
+
+  <main class="wrap app-grid" id="app" hidden>
+    <aside class="app-side">
+      <button class="btn btn-primary btn-block" type="button" id="new-btn">+ New proposal</button>
+      <div class="usage" id="usage"></div>
+      <h2 class="side-title">Your proposals</h2>
+      <ul class="history" id="history"><li class="muted-sm">None yet.</li></ul>
+    </aside>
+
+    <section class="app-main">
+      <form id="gen-form" class="panel">
+        <h1>Describe the job</h1>
+        <p class="muted-sm">Write it the way you'd explain it to a coworker. The more detail and measurements, the better the draft.</p>
+
+        <label class="field">
+          <span>Job type</span>
+          <input name="job_type" maxlength="120" placeholder="e.g. Basement drywall and finish">
+        </label>
+
+        <label class="field">
+          <span>Job notes <em>(required)</em></span>
+          <textarea name="notes" rows="7" maxlength="6000" required placeholder="e.g. Finish the 24x30 basement. Hang 1/2&quot; drywall on walls and ceiling, frame a soffit around the ductwork, tape and mud to a level 4 finish, prime. Customer wants a closet under the stairs with a bifold door..."></textarea>
+        </label>
+
+        <label class="field">
+          <span>Measurements and details</span>
+          <textarea name="measurements" rows="4" maxlength="3000" placeholder="e.g. Walls 8 ft high. 2 windows 3x4. Soffit runs 24 ft, 16&quot; x 12&quot;. One existing door opening."></textarea>
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Customer name</span>
+            <input name="customer_name" maxlength="120" placeholder="Optional">
+          </label>
+          <label class="field">
+            <span>Your business name</span>
+            <input name="business_name" maxlength="120" placeholder="Optional">
+          </label>
+        </div>
+
+        <button class="btn btn-outline" type="button" id="example-btn">Fill in an example</button>
+        <button class="btn btn-primary" type="submit" id="gen-btn">Generate proposal</button>
+        <p class="form-msg" id="gen-msg" role="alert" hidden></p>
+      </form>
+
+      <div class="panel loading" id="loading" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p><strong>Drafting your proposal…</strong></p>
+        <p class="muted-sm">Working out the scope, materials and labor. This usually takes 20–60 seconds.</p>
+      </div>
+
+      <article class="panel result" id="result" hidden></article>
+    </section>
+  </main>
+
+  <script type="module">
+    import { api, currentUser, startCheckout } from './auth.js';
+
+    const $ = (id) => document.getElementById(id);
+    const form = $('gen-form');
+    let account = null;
+
+    if (!(await currentUser())) location.replace('login.html');
+
+    function showBanner(text, kind = 'info', action) {
+      const b = $('banner');
+      b.className = `banner banner-${kind}`;
+      b.replaceChildren(document.createTextNode(text + ' '));
+      if (action) {
+        const btn = document.createElement('button');
+        btn.className = 'link-btn';
+        btn.textContent = action.label;
+        btn.onclick = action.onClick;
+        b.append(btn);
+      }
+      b.hidden = false;
+    }
+
+    async function upgrade() {
+      try { await startCheckout(); }
+      catch (err) { showBanner(err.message, 'error'); }
+    }
+
+    function renderAccount() {
+      const pill = $('plan-pill');
+      pill.textContent = account.plan === 'pro' ? 'Pro' : 'Free plan';
+      pill.dataset.plan = account.plan;
+      pill.hidden = false;
+      const usage = $('usage');
+      usage.replaceChildren();
+      if (account.plan === 'pro') {
+        usage.textContent = 'Pro: unlimited proposals.';
+      } else {
+        usage.append(`${account.free_remaining} of ${account.free_limit} free proposals left. `);
+        const btn = document.createElement('button');
+        btn.className = 'link-btn';
+        btn.textContent = 'Upgrade to Pro';
+        btn.onclick = upgrade;
+        usage.append(btn);
+      }
+    }
+
+    async function loadAccount() {
+      account = await api('/api/me');
+      renderAccount();
+    }
+
+    async function loadHistory(activeId) {
+      const { proposals } = await api('/api/proposals');
+      const list = $('history');
+      list.replaceChildren();
+      if (!proposals.length) {
+        const li = document.createElement('li');
+        li.className = 'muted-sm';
+        li.textContent = 'None yet.';
+        list.append(li);
+      }
+      for (const p of proposals) {
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'history-item' + (p.id === activeId ? ' active' : '');
+        const title = document.createElement('strong');
+        title.textContent = p.title;
+        const date = document.createElement('span');
+        date.textContent = new Date(p.created_at).toLocaleDateString();
+        btn.append(title, date);
+        btn.onclick = () => openProposal(p.id);
+        li.append(btn);
+        list.append(li);
+      }
+    }
+
+    // ---- Rendering a proposal (built with textContent so nothing is treated as HTML) ----
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    function list(items, tag = 'ul', className) {
+      const ul = el(tag, null, className);
+      for (const item of items) ul.append(el('li', item));
+      return ul;
+    }
+
+    function proposalAsText(o) {
+      const lines = [o.title, '', o.summary, '', 'SCOPE OF WORK'];
+      for (const phase of o.scope_of_work) {
+        lines.push(`${phase.phase}:`, ...phase.tasks.map((t) => `  - ${t}`));
+      }
+      lines.push('', 'MATERIALS');
+      for (const m of o.materials) lines.push(`  - ${m.item}: ${m.quantity}${m.notes ? ` (${m.notes})` : ''}`);
+      lines.push('', 'ASSUMPTIONS', ...o.assumptions.map((a) => `  - ${a}`));
+      lines.push('', 'EXCLUSIONS', ...o.exclusions.map((a) => `  - ${a}`));
+      return lines.join('\n');
+    }
+
+    function renderProposal(p) {
+      const o = p.output;
+      const r = $('result');
+      r.replaceChildren();
+
+      const head = el('div', null, 'result-head');
+      head.append(el('h1', o.title));
+      const tools = el('div', null, 'result-tools no-print');
+      const copyLetter = el('button', 'Copy proposal letter', 'btn btn-small');
+      copyLetter.onclick = async () => {
+        await navigator.clipboard.writeText(o.proposal_letter);
+        copyLetter.textContent = 'Copied!';
+        setTimeout(() => (copyLetter.textContent = 'Copy proposal letter'), 1500);
+      };
+      const copyAll = el('button', 'Copy scope & materials', 'btn btn-small');
+      copyAll.onclick = async () => {
+        await navigator.clipboard.writeText(proposalAsText(o));
+        copyAll.textContent = 'Copied!';
+        setTimeout(() => (copyAll.textContent = 'Copy scope & materials'), 1500);
+      };
+      const print = el('button', 'Print / save PDF', 'btn btn-small');
+      print.onclick = () => window.print();
+      tools.append(copyLetter, copyAll, print);
+      head.append(tools);
+      r.append(head, el('p', o.summary, 'lead-dark'));
+
+      r.append(el('h2', 'Scope of work'));
+      const scope = el('ol', null, 'phases');
+      for (const phase of o.scope_of_work) {
+        const li = el('li');
+        li.append(el('h3', phase.phase), list(phase.tasks));
+        scope.append(li);
+      }
+      r.append(scope);
+
+      r.append(el('h2', 'Material checklist'));
+      const table = el('table', null, 'materials');
+      const thead = el('thead');
+      const hr = el('tr');
+      for (const h of ['Item', 'Quantity', 'Notes']) hr.append(el('th', h));
+      thead.append(hr);
+      const tbody = el('tbody');
+      for (const m of o.materials) {
+        const tr = el('tr');
+        const check = el('td');
+        const label = el('label', null, 'check');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        label.append(box, document.createTextNode(' ' + m.item));
+        check.append(label);
+        tr.append(check, el('td', m.quantity), el('td', m.notes, 'muted-sm'));
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      const tableWrap = el('div', null, 'table-wrap');
+      tableWrap.append(table);
+      r.append(tableWrap);
+
+      const l = o.labor_estimate;
+      r.append(el('h2', 'Labor estimate'));
+      const labor = el('div', null, 'labor');
+      labor.append(
+        el('p', `${l.hours_low}–${l.hours_high} hours`, 'labor-hours'),
+        el('p', `Crew of ${l.crew_size}. ${l.notes}`, 'muted-sm'),
+      );
+      r.append(labor);
+
+      const cols = el('div', null, 'two-col');
+      const a = el('div'); a.append(el('h2', 'Assumptions'), list(o.assumptions));
+      const x = el('div'); x.append(el('h2', 'Exclusions'), list(o.exclusions));
+      cols.append(a, x);
+      r.append(cols);
+
+      r.append(el('h2', 'Confirm with the customer'), list(o.questions_for_customer, 'ul', 'questions'));
+
+      r.append(el('h2', 'Proposal letter'));
+      r.append(el('div', o.proposal_letter, 'letter'));
+
+      r.hidden = false;
+      form.hidden = true;
+      $('loading').hidden = true;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function openProposal(id) {
+      try {
+        const { proposal } = await api(`/api/proposals?id=${id}`);
+        renderProposal(proposal);
+        loadHistory(id);
+      } catch (err) {
+        showBanner(err.message, 'error');
+      }
+    }
+
+    $('new-btn').onclick = () => {
+      $('result').hidden = true;
+      form.hidden = false;
+      $('gen-msg').hidden = true;
+      loadHistory();
+    };
+
+    $('example-btn').onclick = () => {
+      form.elements.job_type.value = 'Deck rebuild';
+      form.elements.notes.value = 'Tear off the old 12x16 pressure-treated deck boards and railing, keep the framing if it checks out. Replace with composite decking, picture-frame border, new composite railing with black aluminum balusters on three sides, and rebuild the 4-step stair with a landing pad. Hidden fasteners. Customer wants a gate at the top of the stairs for the dog.';
+      form.elements.measurements.value = 'Deck is 12 ft x 16 ft, attached to house on a 16 ft side. Joists 16" on center. Deck height 32" off grade. Railing runs: 12 + 16 + 12 ft minus 4 ft stair opening. Stair is 4 ft wide.';
+      form.elements.customer_name.value = 'Sarah Miller';
+    };
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = $('gen-msg');
+      msg.hidden = true;
+      const data = Object.fromEntries(new FormData(form));
+      if ((data.notes || '').trim().length < 15) {
+        msg.textContent = 'Describe the job in a little more detail.';
+        msg.hidden = false;
+        return;
+      }
+      $('gen-btn').disabled = true;
+      form.hidden = true;
+      $('loading').hidden = false;
+      try {
+        const { proposal } = await api('/api/generate', { method: 'POST', body: JSON.stringify(data) });
+        renderProposal(proposal);
+        form.reset();
+        loadAccount();
+        loadHistory(proposal.id);
+      } catch (err) {
+        $('loading').hidden = true;
+        form.hidden = false;
+        msg.replaceChildren(document.createTextNode(err.message + ' '));
+        if (err.body?.upgrade) {
+          const btn = el('button', 'Upgrade to Pro', 'link-btn');
+          btn.onclick = upgrade;
+          msg.append(btn);
+        }
+        msg.hidden = false;
+      } finally {
+        $('gen-btn').disabled = false;
+      }
+    });
+
+    // ---- Start up ----
+    $('app').hidden = false;
+    const params = new URLSearchParams(location.search);
+    try {
+      if (params.get('checkout') === 'success' && params.get('session_id')) {
+        account = await api(`/api/verify-checkout?session_id=${encodeURIComponent(params.get('session_id'))}`);
+        renderAccount();
+        showBanner('Payment received. Welcome to BuildQuote AI Pro! You now have unlimited proposals.', 'success');
+      } else {
+        await loadAccount();
+        if (params.get('checkout') === 'cancelled') showBanner('Checkout was cancelled. You have not been charged.', 'info');
+      }
+      if (params.get('checkout')) history.replaceState(null, '', 'app.html');
+      if (params.get('upgrade') === '1' && account.plan !== 'pro') upgrade();
+      await loadHistory();
+    } catch (err) {
+      showBanner(err.message, 'error');
+    }
+  </script>
+</body>
+</html>

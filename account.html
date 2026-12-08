@@ -27,14 +27,20 @@
         <dt>Email</dt><dd id="acct-email"></dd>
         <dt>User ID</dt><dd id="acct-id" class="mono"></dd>
         <dt>Member since</dt><dd id="acct-since">Loading…</dd>
+        <dt>Plan</dt><dd id="acct-plan">Loading…</dd>
+        <dt>Proposals</dt><dd id="acct-count">Loading…</dd>
       </dl>
-      <p class="muted">BuildQuote AI is still in development. You'll be among the first to try it when it's ready.</p>
-      <button class="btn btn-primary btn-block" type="button" id="signout-btn">Sign out</button>
+      <div class="account-actions">
+        <a class="btn btn-primary btn-block" href="app.html">Open BuildQuote AI</a>
+        <button class="btn btn-outline btn-block" type="button" id="upgrade-btn" hidden>Upgrade to Pro ($19)</button>
+        <button class="btn btn-outline btn-block" type="button" id="signout-btn">Sign out</button>
+      </div>
+      <p class="form-msg" id="acct-msg" role="alert" hidden></p>
     </section>
   </main>
 
   <script type="module">
-    import { auth, currentUser } from './auth.js';
+    import { auth, api, currentUser, startCheckout } from './auth.js';
 
     const user = await currentUser();
     if (!user) {
@@ -47,17 +53,23 @@
       loadFromServer();
     }
 
-    // Asks our own server (api/me.js) for the account, proving the database connection works.
+    // Asks our own server (api/me.js), which reads the account from the Neon database.
     async function loadFromServer() {
-      const since = document.getElementById('acct-since');
+      const $ = (id) => document.getElementById(id);
       try {
-        const token = await auth.getJWTToken();
-        const res = await fetch('/api/me', { headers: { Authorization: `Bearer ${token}` } });
-        const body = await res.json();
-        if (!res.ok) throw new Error(body.error || res.statusText);
-        since.textContent = new Date(body.user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+        const a = await api('/api/me');
+        $('acct-since').textContent = new Date(a.user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+        $('acct-plan').textContent = a.plan === 'pro' ? 'Pro (unlimited proposals)' : `Free (${a.free_remaining} of ${a.free_limit} proposals left)`;
+        $('acct-count').textContent = String(a.proposals_used);
+        if (a.plan !== 'pro') {
+          $('upgrade-btn').hidden = false;
+          $('upgrade-btn').onclick = () => startCheckout().catch((err) => {
+            $('acct-msg').textContent = err.message;
+            $('acct-msg').hidden = false;
+          });
+        }
       } catch (err) {
-        since.textContent = `Unavailable (${err.message})`;
+        for (const id of ['acct-since', 'acct-plan', 'acct-count']) $(id).textContent = `Unavailable (${err.message})`;
       }
     }
 
