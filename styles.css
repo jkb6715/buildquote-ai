@@ -224,3 +224,5 @@ a { color: inherit; }
 .account-actions { display: grid; gap: 0.75rem; }
 .btn-outline.btn-block { margin-right: 0; text-align: center; }
 .plan .badge { align-self: flex-start; }
+.btn-danger { color: #a3261a; }
+.btn-danger:hover { border-color: #a3261a; background: #fdecea; }

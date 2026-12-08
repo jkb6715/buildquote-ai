@@ -207,6 +207,11 @@
       const print = el('button', 'Print / save PDF', 'btn btn-small');
       print.onclick = () => window.print();
       tools.append(copyLetter, copyAll, print);
+      if (p.id) {
+        const del = el('button', 'Delete', 'btn btn-small btn-danger');
+        del.onclick = () => deleteProposal(p.id, o.title, del);
+        tools.append(del);
+      }
       head.append(tools);
       r.append(head, el('p', o.summary, 'lead-dark'));
 
@@ -266,6 +271,22 @@
       form.hidden = true;
       $('loading').hidden = true;
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function deleteProposal(id, title, button) {
+      const ok = confirm(`Delete "${title}"?\n\nThis permanently removes the proposal from your account. It can't be undone.`);
+      if (!ok) return;
+      button.disabled = true;
+      try {
+        await api(`/api/proposals?id=${id}`, { method: 'DELETE' });
+        $('result').hidden = true;
+        form.hidden = false;
+        showBanner(`Deleted "${title}".`, 'info');
+        await Promise.all([loadHistory(), loadAccount()]);
+      } catch (err) {
+        button.disabled = false;
+        showBanner(err.message, 'error');
+      }
     }
 
     async function openProposal(id) {

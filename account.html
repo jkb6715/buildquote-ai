@@ -60,7 +60,7 @@
         const a = await api('/api/me');
         $('acct-since').textContent = new Date(a.user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
         $('acct-plan').textContent = a.plan === 'pro' ? 'Pro (unlimited proposals)' : `Free (${a.free_remaining} of ${a.free_limit} proposals left)`;
-        $('acct-count').textContent = String(a.proposals_used);
+        $('acct-count').textContent = `${a.proposals_saved} saved`;
         if (a.plan !== 'pro') {
           $('upgrade-btn').hidden = false;
           $('upgrade-btn').onclick = () => startCheckout().catch((err) => {

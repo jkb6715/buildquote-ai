@@ -24,6 +24,8 @@ export function ensureSchema() {
       output jsonb NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now()
     )`;
+    // Deleted proposals are hidden, not erased, so they still count toward the free limit.
+    await sql`ALTER TABLE proposals ADD COLUMN IF NOT EXISTS deleted_at timestamptz`;
     await sql`CREATE INDEX IF NOT EXISTS proposals_user_created_idx
       ON proposals (user_id, created_at DESC)`;
     await sql`CREATE TABLE IF NOT EXISTS purchases (
@@ -45,12 +47,16 @@ export async function getAccount(userId) {
     FROM neon_auth."user" WHERE id = ${userId}`;
   if (!user) return null;
   const [purchase] = await sql`SELECT plan, created_at FROM purchases WHERE user_id = ${userId}`;
-  const [{ count }] = await sql`SELECT count(*)::int AS count FROM proposals WHERE user_id = ${userId}`;
+  // Counts every proposal ever generated (including deleted ones) for the free limit.
+  const [{ count, saved }] = await sql`
+    SELECT count(*)::int AS count, count(*) FILTER (WHERE deleted_at IS NULL)::int AS saved
+    FROM proposals WHERE user_id = ${userId}`;
   const isPro = Boolean(purchase) || DEMO_EMAILS.has(String(user.email).toLowerCase());
   return {
     user,
     plan: isPro ? 'pro' : 'free',
     proposals_used: count,
+    proposals_saved: saved,
     free_limit: FREE_PROPOSALS,
     free_remaining: isPro ? null : Math.max(0, FREE_PROPOSALS - count),
   };
