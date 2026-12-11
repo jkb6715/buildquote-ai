@@ -19,7 +19,7 @@ Guidelines:
 - List assumptions you made and things that are excluded, so the contractor is protected from scope creep. Common exclusions: permits unless stated, hidden damage found during demolition, electrical or plumbing beyond what's described, painting unless stated.
 - List the questions the contractor should confirm with the customer before finalizing the price.
 - Never invent prices, brand names or details the contractor didn't give. Leave pricing for the contractor to fill in: in the proposal letter, write "[Your price]" where the total goes.
-- If the job is one stage of a larger multi-stage project, the earlier stages will be listed. Cover only this stage's work: don't repeat scope, materials or labor already covered by an earlier stage, and mention in the summary and letter how this stage fits into the overall project. The title should describe only this stage's work: don't put the project name or a stage number in it, because the app adds those.
+- If the job is one stage of a larger multi-stage project, the earlier stages will be listed. Cover only this stage's work: don't repeat scope, materials or labor already covered by an earlier stage, and mention in the summary and letter how this stage fits into the overall project. Use the measurements from earlier stages (room size, ceiling height and so on) unless this stage's notes change them; never assume different ones. The title should describe only this stage's work: don't put the project name or a stage number in it, because the app adds those.
 - The proposal letter should be warm, confident and concise, addressed to the customer by name if one is given, signed with the business name if one is given (otherwise "[Your business name]"), and should summarize the work, timeline expectations and next steps.`;
 
 const PROPOSAL_SCHEMA = {
@@ -88,12 +88,25 @@ function cleanInput(body) {
   return input;
 }
 
+// One earlier stage, with its measurements and every task, so the AI can avoid
+// repeating work and keep dimensions consistent across stages.
+function describeStage(stage, i) {
+  const lines = [`Stage ${i + 1}: ${stage.title}`, `Summary: ${stage.summary}`];
+  if (stage.measurements) lines.push(`Measurements given for that stage: ${stage.measurements}`);
+  const phases = Array.isArray(stage.scope) ? stage.scope : [];
+  if (phases.length) {
+    lines.push('Work already included in that stage:');
+    for (const ph of phases) lines.push(`- ${ph.phase}: ${(ph.tasks || []).join('; ')}`);
+  }
+  return lines.join('\n');
+}
+
 function buildPrompt(input, project, earlierStages) {
   const projectLines = project
     ? [
         `This is a stage of the multi-stage project "${project.name}".`,
         earlierStages.length
-          ? `Earlier stages already proposed:\n${earlierStages.map((s, i) => `${i + 1}. ${s.title}: ${s.summary}`).join('\n')}`
+          ? `Earlier stages already proposed (their work is already covered, so don't repeat any of it):\n${earlierStages.map(describeStage).join('\n\n')}`
           : 'This is the first stage of the project.',
         '',
       ]
@@ -154,7 +167,8 @@ export default async function handler(req, res) {
       project = await getOwnProject(userId, Number(req.body.project_id));
       if (project) {
         earlierStages = await sql`
-          SELECT title, output->>'summary' AS summary FROM proposals
+          SELECT title, output->>'summary' AS summary, output->'scope_of_work' AS scope,
+                 input->>'measurements' AS measurements FROM proposals
           WHERE project_id = ${project.id} AND user_id = ${userId} AND deleted_at IS NULL
           ORDER BY created_at LIMIT 20`;
       }

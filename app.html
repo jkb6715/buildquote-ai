@@ -845,25 +845,38 @@
       return lines.join('\n');
     }
 
+    // Reads the photos not read yet and adds what the AI sees to the job notes.
+    // Throws if the AI call fails.
+    async function analyzePhotos() {
+      const todo = photos.filter((p) => !p.analyzed);
+      if (!todo.length) return 0;
+      const { analysis } = await api('/api/analyze-photos', {
+        method: 'POST',
+        body: JSON.stringify({
+          job_type: form.elements.job_type.value,
+          photos: todo.map(({ media_type, data }) => ({ media_type, data })),
+        }),
+      });
+      todo.forEach((p) => { p.analyzed = true; });
+      const notes = form.elements.notes;
+      notes.value = (notes.value.trim() ? `${notes.value.trim()}\n\n` : '') + analysisAsNotes(analysis);
+      if (notes.value.length > 6000) notes.value = notes.value.slice(0, 6000);
+      return analysis.observations.length;
+    }
+
     $('photo-btn').onclick = async () => {
       const btn = $('photo-btn');
+      if (!photos.some((p) => !p.analyzed)) {
+        photoStatus('These photos are already in your job notes.');
+        return;
+      }
       btn.disabled = true;
       btn.textContent = 'Looking at photos…';
       photoStatus('The AI is looking at your photos. This usually takes 10–30 seconds.');
       try {
-        const { analysis } = await api('/api/analyze-photos', {
-          method: 'POST',
-          body: JSON.stringify({
-            job_type: form.elements.job_type.value,
-            photos: photos.map(({ media_type, data }) => ({ media_type, data })),
-          }),
-        });
-        const notes = form.elements.notes;
-        const added = analysisAsNotes(analysis);
-        notes.value = (notes.value.trim() ? `${notes.value.trim()}\n\n` : '') + added;
-        if (notes.value.length > 6000) notes.value = notes.value.slice(0, 6000);
-        photoStatus(`Added ${analysis.observations.length} things the AI saw to your job notes. Read them over and fix anything that's wrong before generating.`);
-        notes.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const n = await analyzePhotos();
+        photoStatus(`Added ${n} things the AI saw to your job notes. Read them over and fix anything that's wrong before generating.`);
+        form.elements.notes.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } catch (err) {
         photoStatus(err.message);
       } finally {
@@ -876,9 +889,29 @@
       e.preventDefault();
       const msg = $('gen-msg');
       msg.hidden = true;
+      const loadingTitle = document.querySelector('#loading strong');
+      // Photos picked but not analyzed yet: read them first so they shape the proposal.
+      if (photos.some((p) => !p.analyzed)) {
+        $('gen-btn').disabled = true;
+        loadingTitle.textContent = 'Reading your photos…';
+        showView('loading');
+        try {
+          const n = await analyzePhotos();
+          photoStatus(`Added ${n} things the AI saw in your photos to the job notes.`);
+        } catch (err) {
+          showView('form');
+          msg.textContent = `Couldn't read the photos: ${err.message} Remove them or try again.`;
+          msg.hidden = false;
+          $('gen-btn').disabled = false;
+          return;
+        }
+      }
+      loadingTitle.textContent = 'Drafting your proposal…';
       const data = Object.fromEntries(new FormData(form));
       if (data.project_id === 'new') data.project_id = '';
       if ((data.notes || '').trim().length < 15) {
+        showView('form');
+        $('gen-btn').disabled = false;
         msg.textContent = 'Describe the job in a little more detail.';
         msg.hidden = false;
         return;
