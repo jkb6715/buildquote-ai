@@ -56,6 +56,20 @@
           <small>For a multi-stage job, put each stage in the same project. The AI reads the earlier stages so it doesn't repeat their work.</small>
         </label>
 
+        <div class="field photo-field">
+          <span>Job-site photos <em>(optional)</em></span>
+          <small>Add up to 4 photos of the space. The AI points out existing materials, damage, outlets and fixtures, and adds them to your job notes for you to check.</small>
+          <div class="photo-row">
+            <label class="btn btn-outline photo-pick">
+              Choose photos
+              <input type="file" id="photo-input" accept="image/*" multiple hidden>
+            </label>
+            <button class="btn btn-outline" type="button" id="photo-btn" disabled>Analyze photos with AI</button>
+          </div>
+          <div class="photo-thumbs" id="photo-thumbs"></div>
+          <p class="photo-status muted-sm" id="photo-status" role="status" hidden></p>
+        </div>
+
         <label class="field">
           <span>Job notes <em>(required)</em></span>
           <textarea name="notes" rows="7" maxlength="6000" required placeholder="e.g. Finish the 24x30 basement. Hang 1/2&quot; drywall on walls and ceiling, frame a soffit around the ductwork, tape and mud to a level 4 finish, prime. Customer wants a closet under the stairs with a bifold door..."></textarea>
@@ -763,6 +777,101 @@
       form.elements.customer_name.value = 'Sarah Miller';
     };
 
+    // ---- Job-site photos: shrink in the browser, then ask the AI what it sees ----
+    let photos = [];
+    const MAX_PHOTOS = 4;
+
+    function shrinkPhoto(file, maxSide = 1280) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          resolve({ media_type: 'image/jpeg', data: dataUrl.split(',')[1], preview: dataUrl });
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`Couldn't open ${file.name}.`)); };
+        img.src = url;
+      });
+    }
+
+    function photoStatus(text) {
+      $('photo-status').textContent = text;
+      $('photo-status').hidden = !text;
+    }
+
+    function renderPhotos() {
+      const box = $('photo-thumbs');
+      box.replaceChildren();
+      photos.forEach((p, i) => {
+        const fig = el('figure', null, 'photo-thumb');
+        const img = document.createElement('img');
+        img.src = p.preview;
+        img.alt = `Job-site photo ${i + 1}`;
+        const rm = el('button', '×', 'photo-remove');
+        rm.type = 'button';
+        rm.setAttribute('aria-label', `Remove photo ${i + 1}`);
+        rm.onclick = () => { photos.splice(i, 1); renderPhotos(); };
+        fig.append(img, rm);
+        box.append(fig);
+      });
+      $('photo-btn').disabled = !photos.length;
+    }
+
+    $('photo-input').onchange = async (e) => {
+      const files = [...e.target.files];
+      e.target.value = '';
+      photoStatus('');
+      const room = MAX_PHOTOS - photos.length;
+      if (files.length > room) photoStatus(`Up to ${MAX_PHOTOS} photos. Only the first ${room} were added.`);
+      for (const f of files.slice(0, room)) {
+        try { photos.push(await shrinkPhoto(f)); } catch (err) { photoStatus(err.message); }
+      }
+      renderPhotos();
+    };
+
+    function analysisAsNotes(a) {
+      const lines = [`From site photos (${a.room}, AI-read, confirm on site):`];
+      for (const o of a.observations) lines.push(`- ${o.category}: ${o.detail}`);
+      if (a.check_on_site.length) {
+        lines.push('Check in person:');
+        for (const c of a.check_on_site) lines.push(`- ${c}`);
+      }
+      return lines.join('\n');
+    }
+
+    $('photo-btn').onclick = async () => {
+      const btn = $('photo-btn');
+      btn.disabled = true;
+      btn.textContent = 'Looking at photos…';
+      photoStatus('The AI is looking at your photos. This usually takes 10–30 seconds.');
+      try {
+        const { analysis } = await api('/api/analyze-photos', {
+          method: 'POST',
+          body: JSON.stringify({
+            job_type: form.elements.job_type.value,
+            photos: photos.map(({ media_type, data }) => ({ media_type, data })),
+          }),
+        });
+        const notes = form.elements.notes;
+        const added = analysisAsNotes(analysis);
+        notes.value = (notes.value.trim() ? `${notes.value.trim()}\n\n` : '') + added;
+        if (notes.value.length > 6000) notes.value = notes.value.slice(0, 6000);
+        photoStatus(`Added ${analysis.observations.length} things the AI saw to your job notes. Read them over and fix anything that's wrong before generating.`);
+        notes.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (err) {
+        photoStatus(err.message);
+      } finally {
+        btn.textContent = 'Analyze photos with AI';
+        btn.disabled = !photos.length;
+      }
+    };
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const msg = $('gen-msg');
@@ -779,6 +888,9 @@
       try {
         const { proposal } = await api('/api/generate', { method: 'POST', body: JSON.stringify(data) });
         form.reset();
+        photos = [];
+        renderPhotos();
+        photoStatus('');
         if (proposal.id) active = { type: 'proposal', id: proposal.id };
         await loadSidebar().catch(() => {});
         renderProposal(proposal);
