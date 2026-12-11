@@ -33,7 +33,7 @@
       <div class="account-actions">
         <a class="btn btn-primary btn-block" href="app.html">Open BuildQuote AI</a>
         <button class="btn btn-outline btn-block" type="button" id="upgrade-btn" hidden>Upgrade to Pro (<span data-pro-price>$19.99</span>/month)</button>
-        <button class="btn btn-outline btn-block" type="button" id="manage-btn" hidden>Manage subscription</button>
+        <button class="btn btn-outline btn-block" type="button" id="manage-btn" hidden>Manage or cancel subscription</button>
         <button class="btn btn-outline btn-block" type="button" id="signout-btn">Sign out</button>
       </div>
       <p class="form-msg" id="acct-msg" role="alert" hidden></p>
@@ -69,6 +69,7 @@
           ? `Pro (unlimited proposals)${until ? `, paid through ${until}` : ''}`
           : `Free (${a.free_remaining} of ${a.free_limit} proposals left)${until ? `. Pro ended ${until}` : ''}`;
         if (a.subscription?.can_manage) {
+          showSubscription(a);
           $('manage-btn').hidden = false;
           $('manage-btn').onclick = async () => {
             try { location.href = (await api('/api/billing-portal', { method: 'POST' })).url; }
@@ -85,6 +86,26 @@
         }
       } catch (err) {
         for (const id of ['acct-since', 'acct-plan', 'acct-count']) $(id).textContent = `Unavailable (${err.message})`;
+      }
+    }
+
+    // Live renewal or cancellation details from Stripe, for monthly subscribers.
+    async function showSubscription(a) {
+      const plan = document.getElementById('acct-plan');
+      const day = (d) => new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+      try {
+        const { subscription: s } = await api('/api/subscription');
+        if (!s) return;
+        const money = s.amount_cents != null ? `$${(s.amount_cents / 100).toFixed(2)}` : '';
+        if (s.active && s.cancelling) {
+          plan.textContent = `Pro (unlimited proposals). Cancelled: Pro ends ${day(s.ends_at)} and you won't be charged again.`;
+        } else if (s.active) {
+          plan.textContent = `Pro (unlimited proposals). Renews ${day(s.renews_at)}${money ? ` for ${money}/${s.interval}` : ''}.`;
+        } else {
+          plan.textContent = `Free (${a.free_remaining ?? 0} of ${a.free_limit} proposals left). Pro ended ${day(s.ends_at)}.`;
+        }
+      } catch {
+        // Keep the "paid through" text from /api/me if Stripe can't be reached.
       }
     }
 
