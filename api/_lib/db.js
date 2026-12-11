@@ -1,5 +1,6 @@
 // Database helpers. DATABASE_URL is set in Vercel's environment variables, never in code.
 import { neon } from '@neondatabase/serverless';
+import { getStripe, subscriptionPeriodEnd } from './stripe.js';
 
 export const FREE_PROPOSALS = 3;
 // The grader's demo account always has full paid access.
@@ -46,6 +47,11 @@ export function ensureSchema() {
       amount_cents integer,
       created_at timestamptz NOT NULL DEFAULT now()
     )`;
+    // Monthly Pro: the Stripe subscription and the end of the period already paid for.
+    // Older one-time purchases have no subscription and stay Pro.
+    await sql`ALTER TABLE purchases ADD COLUMN IF NOT EXISTS subscription_id text`;
+    await sql`ALTER TABLE purchases ADD COLUMN IF NOT EXISTS customer_id text`;
+    await sql`ALTER TABLE purchases ADD COLUMN IF NOT EXISTS pro_until timestamptz`;
   })().catch((err) => { schemaReady = undefined; throw err; });
   return schemaReady;
 }
@@ -57,12 +63,16 @@ export async function getAccount(userId) {
     SELECT id, name, email, "createdAt" AS created_at
     FROM neon_auth."user" WHERE id = ${userId}`;
   if (!user) return null;
-  const [purchase] = await sql`SELECT plan, created_at FROM purchases WHERE user_id = ${userId}`;
+  const [purchase] = await sql`
+    SELECT plan, created_at, subscription_id, customer_id, pro_until
+    FROM purchases WHERE user_id = ${userId}`;
+  const subscription = purchase?.subscription_id ? await currentSubscription(userId, purchase) : null;
   // Counts every proposal ever generated (including deleted ones) for the free limit.
   const [{ count, saved }] = await sql`
     SELECT count(*)::int AS count, count(*) FILTER (WHERE deleted_at IS NULL)::int AS saved
     FROM proposals WHERE user_id = ${userId}`;
-  const isPro = Boolean(purchase) || DEMO_EMAILS.has(String(user.email).toLowerCase());
+  const oneTimePurchase = Boolean(purchase) && !purchase.subscription_id;
+  const isPro = oneTimePurchase || Boolean(subscription?.active) || DEMO_EMAILS.has(String(user.email).toLowerCase());
   return {
     user,
     plan: isPro ? 'pro' : 'free',
@@ -70,15 +80,45 @@ export async function getAccount(userId) {
     proposals_saved: saved,
     free_limit: FREE_PROPOSALS,
     free_remaining: isPro ? null : Math.max(0, FREE_PROPOSALS - count),
+    subscription: subscription && {
+      active: subscription.active,
+      pro_until: subscription.pro_until,
+      can_manage: Boolean(purchase.customer_id),
+    },
   };
 }
 
-export async function grantPro(userId, sessionId, amountCents) {
+// Checks a subscription with Stripe only once the paid-for period has ended, so a
+// renewal extends Pro and a cancellation ends it at the end of the month.
+async function currentSubscription(userId, purchase) {
+  const until = purchase.pro_until ? new Date(purchase.pro_until) : null;
+  if (until && until > new Date()) return { active: true, pro_until: until };
+  try {
+    const sub = await getStripe().subscriptions.retrieve(purchase.subscription_id);
+    const end = subscriptionPeriodEnd(sub);
+    const active = ['active', 'trialing'].includes(sub.status) && end > new Date();
+    await sql`UPDATE purchases SET pro_until = ${end} WHERE user_id = ${userId}`;
+    return { active, pro_until: end };
+  } catch (err) {
+    console.error('subscription check failed:', err.message);
+    return { active: false, pro_until: until };
+  }
+}
+
+// Records a paid checkout. For subscriptions, also stores the subscription and how
+// long Pro is paid for; a returning subscriber's row is updated.
+export async function grantPro(userId, sessionId, amountCents, sub = {}) {
   await ensureSchema();
   await sql`
-    INSERT INTO purchases (user_id, plan, stripe_session_id, amount_cents)
-    VALUES (${userId}, 'pro', ${sessionId}, ${amountCents})
-    ON CONFLICT (user_id) DO NOTHING`;
+    INSERT INTO purchases (user_id, plan, stripe_session_id, amount_cents, subscription_id, customer_id, pro_until)
+    VALUES (${userId}, 'pro', ${sessionId}, ${amountCents}, ${sub.subscriptionId ?? null}, ${sub.customerId ?? null}, ${sub.proUntil ?? null})
+    ON CONFLICT (user_id) DO UPDATE SET
+      stripe_session_id = EXCLUDED.stripe_session_id,
+      amount_cents = EXCLUDED.amount_cents,
+      subscription_id = EXCLUDED.subscription_id,
+      customer_id = EXCLUDED.customer_id,
+      pro_until = EXCLUDED.pro_until
+    WHERE EXCLUDED.subscription_id IS NOT NULL`;
 }
 
 export const PROJECT_NAME_MAX = 80;

@@ -1,4 +1,4 @@
-// POST /api/checkout: starts a Stripe Checkout payment for BuildQuote AI Pro.
+// POST /api/checkout: starts a Stripe Checkout subscription for BuildQuote AI Pro (billed monthly).
 import { getAccount } from './_lib/db.js';
 import { requireUser, send, siteOrigin } from './_lib/http.js';
 import { getStripe, PRO_PRICE_CENTS } from './_lib/stripe.js';
@@ -15,12 +15,13 @@ export default async function handler(req, res) {
 
     const origin = siteOrigin(req);
     const session = await getStripe().checkout.sessions.create({
-      mode: 'payment',
+      mode: 'subscription',
       line_items: [{
         quantity: 1,
         price_data: {
           currency: 'usd',
           unit_amount: PRO_PRICE_CENTS,
+          recurring: { interval: 'month' },
           product_data: {
             name: 'BuildQuote AI Pro',
             description: 'Unlimited AI proposals, scopes of work and material checklists.',
@@ -30,6 +31,7 @@ export default async function handler(req, res) {
       client_reference_id: userId,
       customer_email: account.user.email,
       metadata: { user_id: userId },
+      subscription_data: { metadata: { user_id: userId } },
       success_url: `${origin}/app.html?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/app.html?checkout=cancelled`,
     });

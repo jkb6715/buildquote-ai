@@ -2,7 +2,7 @@
 // confirm with Stripe that this user really paid, then unlock Pro.
 import { getAccount, grantPro } from './_lib/db.js';
 import { requireUser, send } from './_lib/http.js';
-import { getStripe } from './_lib/stripe.js';
+import { getStripe, subscriptionDetails } from './_lib/stripe.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
@@ -20,7 +20,7 @@ export default async function handler(req, res) {
     if (session.payment_status !== 'paid') {
       return send(res, 402, { error: 'Payment has not completed yet.' });
     }
-    await grantPro(userId, session.id, session.amount_total);
+    await grantPro(userId, session.id, session.amount_total, await subscriptionDetails(session));
     return send(res, 200, await getAccount(userId));
   } catch (err) {
     console.error('verify-checkout failed:', err);

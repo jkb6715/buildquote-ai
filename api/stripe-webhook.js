@@ -2,7 +2,7 @@
 // even if the customer closes the tab before returning to the site.
 // Optional: needs STRIPE_WEBHOOK_SECRET (from the webhook you add in the Stripe dashboard).
 import { grantPro } from './_lib/db.js';
-import { getStripe } from './_lib/stripe.js';
+import { getStripe, subscriptionDetails } from './_lib/stripe.js';
 
 export async function POST(request) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -20,7 +20,7 @@ export async function POST(request) {
   if (event.type === 'checkout.session.completed') {
     const session = event.data.object;
     if (session.payment_status === 'paid' && session.client_reference_id) {
-      await grantPro(session.client_reference_id, session.id, session.amount_total);
+      await grantPro(session.client_reference_id, session.id, session.amount_total, await subscriptionDetails(session));
     }
   }
   return Response.json({ received: true });

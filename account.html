@@ -32,7 +32,8 @@
       </dl>
       <div class="account-actions">
         <a class="btn btn-primary btn-block" href="app.html">Open BuildQuote AI</a>
-        <button class="btn btn-outline btn-block" type="button" id="upgrade-btn" hidden>Upgrade to Pro (<span data-pro-price>$19</span>)</button>
+        <button class="btn btn-outline btn-block" type="button" id="upgrade-btn" hidden>Upgrade to Pro (<span data-pro-price>$19.99</span>/month)</button>
+        <button class="btn btn-outline btn-block" type="button" id="manage-btn" hidden>Manage subscription</button>
         <button class="btn btn-outline btn-block" type="button" id="signout-btn">Sign out</button>
       </div>
       <p class="form-msg" id="acct-msg" role="alert" hidden></p>
@@ -63,7 +64,17 @@
       try {
         const a = await api('/api/me');
         $('acct-since').textContent = new Date(a.user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
-        $('acct-plan').textContent = a.plan === 'pro' ? 'Pro (unlimited proposals)' : `Free (${a.free_remaining} of ${a.free_limit} proposals left)`;
+        const until = a.subscription?.pro_until && new Date(a.subscription.pro_until).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+        $('acct-plan').textContent = a.plan === 'pro'
+          ? `Pro (unlimited proposals)${until ? `, paid through ${until}` : ''}`
+          : `Free (${a.free_remaining} of ${a.free_limit} proposals left)${until ? `. Pro ended ${until}` : ''}`;
+        if (a.subscription?.can_manage) {
+          $('manage-btn').hidden = false;
+          $('manage-btn').onclick = async () => {
+            try { location.href = (await api('/api/billing-portal', { method: 'POST' })).url; }
+            catch (err) { $('acct-msg').textContent = err.message; $('acct-msg').hidden = false; }
+          };
+        }
         $('acct-count').textContent = `${a.proposals_saved} saved`;
         if (a.plan !== 'pro') {
           $('upgrade-btn').hidden = false;
