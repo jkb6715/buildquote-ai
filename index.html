@@ -126,7 +126,7 @@
           <article class="card plan plan-featured">
             <span class="badge">Pro</span>
             <h3>For working contractors</h3>
-            <p class="price">$19 one-time</p>
+            <p class="price"><span data-pro-price>$19</span> one-time</p>
             <ul>
               <li>Unlimited AI proposals</li>
               <li>Full proposal history</li>
@@ -155,6 +155,11 @@
   </footer>
 
   <script type="module">
+    // Show the real Pro price (set by PRO_PRICE_CENTS in Vercel).
+    fetch('/api/config').then((r) => r.json()).then(({ pro_price_cents: c }) => {
+      const price = '$' + (c % 100 ? (c / 100).toFixed(2) : c / 100);
+      document.querySelectorAll('[data-pro-price]').forEach((n) => { n.textContent = price; });
+    }).catch(() => {});
     // Load the sign-in library after the page is shown, so the home page stays fast.
     window.addEventListener('load', () => import('./auth.js').then(m => m.updateNav()).catch(() => {}));
   </script>

@@ -32,7 +32,7 @@
       </dl>
       <div class="account-actions">
         <a class="btn btn-primary btn-block" href="app.html">Open BuildQuote AI</a>
-        <button class="btn btn-outline btn-block" type="button" id="upgrade-btn" hidden>Upgrade to Pro ($19)</button>
+        <button class="btn btn-outline btn-block" type="button" id="upgrade-btn" hidden>Upgrade to Pro (<span data-pro-price>$19</span>)</button>
         <button class="btn btn-outline btn-block" type="button" id="signout-btn">Sign out</button>
       </div>
       <p class="form-msg" id="acct-msg" role="alert" hidden></p>
@@ -40,6 +40,10 @@
   </main>
 
   <script type="module">
+    fetch('/api/config').then((r) => r.json()).then(({ pro_price_cents: c }) => {
+      const price = '$' + (c % 100 ? (c / 100).toFixed(2) : c / 100);
+      document.querySelectorAll('[data-pro-price]').forEach((n) => { n.textContent = price; });
+    }).catch(() => {});
     import { auth, api, currentUser, startCheckout } from './auth.js';
 
     const user = await currentUser();
