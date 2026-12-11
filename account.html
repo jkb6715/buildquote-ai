@@ -66,7 +66,9 @@
         $('acct-since').textContent = new Date(a.user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
         const until = a.subscription?.pro_until && new Date(a.subscription.pro_until).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
         $('acct-plan').textContent = a.plan === 'pro'
-          ? `Pro (unlimited proposals)${until ? `, paid through ${until}` : ''}`
+          ? `Pro (unlimited proposals)${until ? `, paid through ${until}`
+              : a.pro_source === 'one_time' ? '. One-time purchase: no monthly charge, never expires.'
+              : a.pro_source === 'demo' ? '. Demo account: full access, no billing.' : ''}`
           : `Free (${a.free_remaining} of ${a.free_limit} proposals left)${until ? `. Pro ended ${until}` : ''}`;
         if (a.subscription?.can_manage) {
           showSubscription(a);

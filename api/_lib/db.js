@@ -76,6 +76,11 @@ export async function getAccount(userId) {
   return {
     user,
     plan: isPro ? 'pro' : 'free',
+    // How this account has Pro, so the app can say whether it renews.
+    pro_source: !isPro ? null
+      : subscription?.active ? 'subscription'
+      : oneTimePurchase ? 'one_time'
+      : 'demo',
     proposals_used: count,
     proposals_saved: saved,
     free_limit: FREE_PROPOSALS,

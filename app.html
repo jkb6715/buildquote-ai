@@ -147,7 +147,14 @@
       const usage = $('usage');
       usage.replaceChildren();
       if (account.plan === 'pro') {
-        usage.textContent = 'Pro: unlimited proposals.';
+        const kind = { one_time: ' One-time purchase, no monthly charge.', demo: ' Demo account.' }[account.pro_source] || '';
+        usage.append(`Pro: unlimited proposals.${kind} `);
+        const manage = document.createElement('a');
+        manage.className = 'link-btn';
+        manage.href = 'account.html';
+        manage.textContent = account.pro_source === 'subscription' ? 'Manage or cancel' : 'Account';
+        usage.append(manage);
+        if (account.pro_source === 'subscription') showRenewal(usage, manage);
       } else {
         usage.append(`${account.free_remaining} of ${account.free_limit} free proposals left. `);
         const btn = document.createElement('button');
@@ -155,6 +162,20 @@
         btn.textContent = 'Upgrade to Pro';
         btn.onclick = upgrade;
         usage.append(btn);
+      }
+    }
+
+    // For monthly subscribers: when Pro renews, or that it was cancelled and when it ends.
+    async function showRenewal(usage, before) {
+      try {
+        const { subscription: s } = await api('/api/subscription');
+        if (!s?.active) return;
+        const day = (d) => new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        const money = s.amount_cents != null ? ` for $${(s.amount_cents / 100).toFixed(2)}` : '';
+        const text = s.cancelling ? `Cancelled: Pro ends ${day(s.ends_at)}. ` : `Renews ${day(s.renews_at)}${money}. `;
+        usage.insertBefore(document.createTextNode(text), before);
+      } catch {
+        // Leave the plain Pro line if Stripe can't be reached.
       }
     }
 
